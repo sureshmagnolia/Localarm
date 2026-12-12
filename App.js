@@ -253,6 +253,7 @@ function Main() {
           onMessage={onMapMessage}
           javaScriptEnabled
           domStorageEnabled
+          applicationNameForUserAgent="Localarm/1.0 (github.com/sureshmagnolia/localarm)"
           style={{ flex: 1 }}
         />
         <Text style={s.mapHint}>Tap the map to drop a pin</Text>

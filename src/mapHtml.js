@@ -17,10 +17,28 @@ export const MAP_HTML = `<!DOCTYPE html>
     send({type:'error'});
   } else {
   var map = L.map('map', {zoomControl:false, attributionControl:true}).setView([10.85, 76.27], 7);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-    maxZoom: 19, subdomains: 'abcd',
-    attribution: '&copy; OpenStreetMap &copy; CARTO'
-  }).addTo(map);
+  // Free, open, no-API-key tile servers. Falls back automatically if one fails.
+  var OSM_ATTR = '&copy; OpenStreetMap contributors';
+  var layers = {
+    'Standard': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: OSM_ATTR}),
+    'Humanitarian': L.tileLayer('https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png', {maxZoom: 19, subdomains: 'abc', attribution: OSM_ATTR + ', HOT, OSM France'}),
+    'Terrain': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom: 17, subdomains: 'abc', attribution: OSM_ATTR + ', OpenTopoMap (CC-BY-SA)'})
+  };
+  var order = ['Standard', 'Humanitarian', 'Terrain'], cur = 0, errs = 0, loaded = 0;
+  function useLayer(i) {
+    map.eachLayer(function(l){ if (l instanceof L.TileLayer) map.removeLayer(l); });
+    cur = i; errs = 0; loaded = 0;
+    layers[order[i]].addTo(map);
+  }
+  order.forEach(function(name, i){
+    layers[name].on('tileerror', function(){
+      errs++;
+      if (i === cur && errs >= 6 && loaded === 0 && cur < order.length - 1) useLayer(cur + 1);
+    });
+    layers[name].on('tileload', function(){ if (i === cur) loaded++; });
+  });
+  useLayer(0);
+  L.control.layers(layers, null, {position:'topright'}).addTo(map);
   L.control.zoom({position:'bottomright'}).addTo(map);
 
   var meMarker = null, targetMarker = null, circle = null, routeLine = null, fitted = false;
