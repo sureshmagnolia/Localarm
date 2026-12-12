@@ -13,6 +13,8 @@ import { MAP_HTML } from './src/mapHtml';
 import { haversine, roadRoute, searchPlaces, formatDistance } from './src/geo';
 import { setupNotifications, silence } from './src/alarm';
 import { CFG_KEY, STATUS_KEY, getJSON, setJSON, startTracking, stopTracking } from './src/tracker';
+import { DEFAULTS, loadSettings, loadPlaces, savePlaces } from './src/settings';
+import SettingsScreen from './src/SettingsScreen';
 
 const GREEN = '#0E7C66';
 const PRESETS = [200, 500, 1000, 2000, 5000];
@@ -43,12 +45,17 @@ function Main() {
   const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState(false);
   const fitNext = useRef(true);
+  const [settings, setSettings] = useState(DEFAULTS);
+  const [places, setPlaces] = useState([]);
+  const [showSettings, setShowSettings] = useState(false);
 
   const radius = Math.max(1, (parseFloat(radiusText) || 0) * (unit === 'km' ? 1000 : 1));
 
   // ---- restore saved state + notifications ----
   useEffect(() => {
     setupNotifications().catch(() => {});
+    loadSettings().then(setSettings);
+    loadPlaces().then(setPlaces);
     (async () => {
       const cfg = await getJSON(CFG_KEY);
       if (cfg && cfg.target) {
@@ -200,11 +207,21 @@ function Main() {
     await silence();
     const cfg = await getJSON(CFG_KEY);
     if (cfg) {
-      const newR = Math.max(50, Math.round(cfg.radius / 2));
+      const newR = Math.max(50, Math.round(cfg.radius * (settings.snoozeFactor || 0.5)));
       await setJSON(CFG_KEY, { ...cfg, radius: newR, triggered: false });
       if (newR >= 1000) { setUnit('km'); setRadiusText(String(newR / 1000)); } else { setUnit('m'); setRadiusText(String(newR)); }
     }
     setTriggered(false);
+  };
+
+  const isSaved = !!(target && places.some((p) => Math.abs(p.lat - target.lat) < 1e-5 && Math.abs(p.lng - target.lng) < 1e-5));
+  const toggleSave = () => {
+    if (!target) return;
+    let next;
+    if (isSaved) next = places.filter((p) => !(Math.abs(p.lat - target.lat) < 1e-5 && Math.abs(p.lng - target.lng) < 1e-5));
+    else next = [{ name: target.name.split(',').slice(0, 2).join(',').trim(), lat: target.lat, lng: target.lng }, ...places].slice(0, 30);
+    setPlaces(next);
+    savePlaces(next);
   };
 
   const preview = target && me
@@ -228,6 +245,9 @@ function Main() {
         <Pressable style={s.searchBtn} onPress={doSearch}>
           {searching ? <ActivityIndicator color="#fff" /> : <Text style={s.searchBtnText}>Go</Text>}
         </Pressable>
+        <Pressable style={s.gear} onPress={() => setShowSettings(true)} hitSlop={6}>
+          <Text style={s.gearText}>⚙︎</Text>
+        </Pressable>
       </View>
       {results.length > 0 && (
         <View style={s.results}>
@@ -242,6 +262,16 @@ function Main() {
             )}
           />
         </View>
+      )}
+
+      {places.length > 0 && results.length === 0 && !active && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.savedBar} contentContainerStyle={{ gap: 8, paddingHorizontal: 8 }} keyboardShouldPersistTaps="handled">
+          {places.map((p, i) => (
+            <Pressable key={i} style={s.savedChip} onPress={() => pickTarget(p)}>
+              <Text style={s.savedChipText} numberOfLines={1}>★ {p.name}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
       )}
 
       {/* Map */}
@@ -261,9 +291,16 @@ function Main() {
 
       {/* Controls */}
       <ScrollView style={s.panel} contentContainerStyle={{ paddingBottom: 8 }} keyboardShouldPersistTaps="handled">
-        <Text style={s.targetName} numberOfLines={2}>
-          {target ? `📍 ${target.name}` : 'No destination yet'}
-        </Text>
+        <View style={s.targetRow}>
+          <Text style={[s.targetName, { flex: 1 }]} numberOfLines={2}>
+            {target ? `📍 ${target.name}` : 'No destination yet'}
+          </Text>
+          {target && (
+            <Pressable onPress={toggleSave} hitSlop={10} style={s.star}>
+              <Text style={[s.starText, isSaved && { color: '#E8A400' }]}>{isSaved ? '★' : '☆'}</Text>
+            </Pressable>
+          )}
+        </View>
 
         <View style={s.bigRow}>
           <View>
@@ -334,9 +371,19 @@ function Main() {
           </Pressable>
         )}
         <Text style={s.tip}>
-          Tip: in phone Settings → Apps → Localarm → Battery, choose "Unrestricted" so the alarm isn't killed on long trips.
+          Tip: ⚙︎ Settings → Battery optimisation → set Localarm to "Unrestricted" so the alarm isn't killed on long trips.
         </Text>
       </ScrollView>
+
+      <SettingsScreen
+        visible={showSettings}
+        onClose={() => setShowSettings(false)}
+        settings={settings}
+        setSettings={setSettings}
+        places={places}
+        setPlaces={setPlaces}
+        locked={active}
+      />
 
       {/* Ringing overlay */}
       {triggered && (
@@ -345,7 +392,7 @@ function Main() {
           <Text style={s.overlayText}>{target ? target.name : 'Destination'}</Text>
           <Text style={s.overlayDist}>{formatDistance(remaining)} left</Text>
           <Pressable style={s.stopBig} onPress={onStop}><Text style={s.stopBigText}>STOP</Text></Pressable>
-          <Pressable style={s.snooze} onPress={snooze}><Text style={s.snoozeText}>Remind me again at half the distance</Text></Pressable>
+          <Pressable style={s.snooze} onPress={snooze}><Text style={s.snoozeText}>{`Remind me again at ${settings.snoozeFactor === 0.25 ? '¼' : '½'} the distance`}</Text></Pressable>
         </View>
       )}
     </SafeAreaView>
@@ -358,6 +405,14 @@ const s = StyleSheet.create({
   search: { flex: 1, borderWidth: 1, borderColor: '#ccd', borderRadius: 10, paddingHorizontal: 12, height: 44, fontSize: 15 },
   searchBtn: { backgroundColor: GREEN, borderRadius: 10, paddingHorizontal: 16, justifyContent: 'center' },
   searchBtnText: { color: '#fff', fontWeight: '700' },
+  gear: { width: 44, height: 44, borderRadius: 10, borderWidth: 1, borderColor: '#ccd', alignItems: 'center', justifyContent: 'center' },
+  gearText: { fontSize: 22, color: '#333' },
+  savedBar: { flexGrow: 0, paddingBottom: 8 },
+  savedChip: { backgroundColor: '#FFF6DD', borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6, maxWidth: 220, borderWidth: 1, borderColor: '#F1D58A' },
+  savedChipText: { color: '#6B5200', fontWeight: '600' },
+  targetRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  star: { paddingHorizontal: 4 },
+  starText: { fontSize: 26, color: '#999' },
   results: { position: 'absolute', top: 60, left: 8, right: 8, maxHeight: 260, backgroundColor: '#fff', zIndex: 10, borderRadius: 10, elevation: 8 },
   resultItem: { padding: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#ddd' },
   mapWrap: { flex: 1, minHeight: 220 },

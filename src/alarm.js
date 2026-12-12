@@ -2,11 +2,14 @@
 import { Platform, Vibration } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
+import { SOUNDS, loadSettings } from './settings';
 
-export const CHANNEL_ID = 'arrival-alarm';
 const CATEGORY_ID = 'arrival';
 
 let player = null;
+let playerSound = null;
+let previewPlayer = null;
+let autoStopTimer = null;
 
 export async function setupNotifications() {
   Notifications.setNotificationHandler({
@@ -18,56 +21,79 @@ export async function setupNotifications() {
     }),
   });
   if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
-      name: 'Arrival alarm',
-      importance: Notifications.AndroidImportance.MAX,
-      sound: 'alarm.wav',
-      vibrationPattern: [0, 800, 400, 800],
-      enableVibrate: true,
-      bypassDnd: true,
-      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
-      audioAttributes: {
-        usage: Notifications.AndroidAudioUsage.ALARM,
-        contentType: Notifications.AndroidAudioContentType.SONIFICATION,
-      },
-    });
+    // One channel per sound (Android fixes a channel's sound once created).
+    for (const key of Object.keys(SOUNDS)) {
+      const snd = SOUNDS[key];
+      await Notifications.setNotificationChannelAsync(snd.channel, {
+        name: `Arrival alarm – ${snd.label}`,
+        importance: Notifications.AndroidImportance.MAX,
+        sound: snd.name,
+        enableVibrate: false, // vibration is handled by the app (can be turned off)
+        bypassDnd: true,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        audioAttributes: {
+          usage: Notifications.AndroidAudioUsage.ALARM,
+          contentType: Notifications.AndroidAudioContentType.SONIFICATION,
+        },
+      });
+    }
+    try { await Notifications.deleteNotificationChannelAsync('arrival-alarm'); } catch {}
   }
   await Notifications.setNotificationCategoryAsync(CATEGORY_ID, [
     { identifier: 'stop', buttonTitle: 'Stop alarm', options: { opensAppToForeground: true } },
   ]);
 }
 
-export async function ring(targetName, distanceText) {
+async function startSound(soundKey, volume) {
+  await setAudioModeAsync({
+    playsInSilentMode: true,
+    shouldPlayInBackground: true,
+    interruptionMode: 'doNotMix',
+  });
+  if (!player || playerSound !== soundKey) {
+    try { player && player.remove(); } catch {}
+    player = createAudioPlayer(SOUNDS[soundKey].file);
+    playerSound = soundKey;
+  }
+  player.loop = true;
+  player.volume = volume;
+  player.seekTo(0);
+  player.play();
+}
+
+// onAutoStop: called if the user set an auto-stop time and nobody pressed STOP.
+export async function ring(targetName, distanceText, onAutoStop) {
+  const st = await loadSettings();
+  const snd = SOUNDS[st.sound] || SOUNDS.alarm;
   try {
-    await setAudioModeAsync({
-      playsInSilentMode: true,
-      shouldPlayInBackground: true,
-      interruptionMode: 'doNotMix',
-    });
-    if (!player) player = createAudioPlayer(require('../assets/alarm.wav'));
-    player.loop = true;
-    player.volume = 1.0;
-    player.seekTo(0);
-    player.play();
+    await startSound(SOUNDS[st.sound] ? st.sound : 'alarm', st.volume);
   } catch (e) {
     console.warn('Audio failed', e);
   }
-  Vibration.vibrate([0, 800, 400], true);
+  if (st.vibrate) Vibration.vibrate([0, 800, 400], true);
   await Notifications.scheduleNotificationAsync({
     content: {
       title: '📍 You are almost there!',
       body: `${targetName || 'Destination'} — ${distanceText} left`,
-      sound: 'alarm.wav',
+      sound: snd.name,
       priority: Notifications.AndroidNotificationPriority.MAX,
       sticky: true,
       categoryIdentifier: CATEGORY_ID,
       data: { kind: 'arrival' },
     },
-    trigger: Platform.OS === 'android' ? { channelId: CHANNEL_ID } : null,
+    trigger: Platform.OS === 'android' ? { channelId: snd.channel } : null,
   });
+  clearTimeout(autoStopTimer);
+  if (st.autoStopMin > 0) {
+    autoStopTimer = setTimeout(() => {
+      silence();
+      onAutoStop && onAutoStop();
+    }, st.autoStopMin * 60000);
+  }
 }
 
 export async function silence() {
+  clearTimeout(autoStopTimer);
   try {
     if (player) {
       player.pause();
@@ -77,5 +103,17 @@ export async function silence() {
   Vibration.cancel();
   try {
     await Notifications.dismissAllNotificationsAsync();
+  } catch {}
+}
+
+// Settings screen: play a sound for ~3 s.
+export async function preview(soundKey, volume) {
+  try {
+    await setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false, interruptionMode: 'duckOthers' });
+    try { previewPlayer && previewPlayer.remove(); } catch {}
+    previewPlayer = createAudioPlayer(SOUNDS[soundKey].file);
+    previewPlayer.volume = volume;
+    previewPlayer.play();
+    setTimeout(() => { try { previewPlayer && previewPlayer.pause(); } catch {} }, 3000);
   } catch {}
 }

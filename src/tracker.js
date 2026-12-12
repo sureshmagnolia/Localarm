@@ -5,6 +5,7 @@ import * as TaskManager from 'expo-task-manager';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { haversine, roadRoute, formatDistance } from './geo';
 import { ring, silence } from './alarm';
+import { loadSettings } from './settings';
 
 export const TASK = 'localarm-location';
 export const CFG_KEY = 'localarm.config';
@@ -73,7 +74,7 @@ async function handleLocation(loc) {
 
   if (!cfg.triggered && distance <= cfg.radius) {
     await setJSON(CFG_KEY, { ...cfg, triggered: true });
-    await ring(cfg.target.name, formatDistance(distance));
+    await ring(cfg.target.name, formatDistance(distance), () => stopTracking());
   }
 }
 
@@ -93,10 +94,12 @@ export async function startTracking(cfg) {
   if (await Location.hasStartedLocationUpdatesAsync(TASK)) {
     await Location.stopLocationUpdatesAsync(TASK);
   }
+  const settings = await loadSettings();
+  const saver = settings.accuracy === 'balanced';
   await Location.startLocationUpdatesAsync(TASK, {
-    accuracy: Location.Accuracy.High,
-    timeInterval: 5000,
-    distanceInterval: 15,
+    accuracy: saver ? Location.Accuracy.Balanced : Location.Accuracy.High,
+    timeInterval: saver ? 15000 : 5000,
+    distanceInterval: saver ? 50 : 15,
     pausesUpdatesAutomatically: false,
     showsBackgroundLocationIndicator: true,
     foregroundService: {
