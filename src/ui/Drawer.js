@@ -40,14 +40,12 @@ export default function Drawer(props) {
     onAdd, onSettings, onBattery,
   } = props;
   const x = useRef(new Animated.Value(-W)).current;
-  const [mounted, setMounted] = useState(open);
   const [help, setHelp] = useState(false);
 
+  // The panel is always mounted (off-screen when closed) so the slide
+  // animation always has a view to move.
   useEffect(() => {
-    if (open) setMounted(true);
-    Animated.spring(x, { toValue: open ? 0 : -W, useNativeDriver: true, bounciness: 0, speed: 18 }).start(() => {
-      if (!open) setMounted(false);
-    });
+    Animated.spring(x, { toValue: open ? 0 : -W, useNativeDriver: true, bounciness: 0, speed: 18 }).start();
   }, [open]);
 
   useEffect(() => {
@@ -68,8 +66,6 @@ export default function Drawer(props) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  if (!mounted) return null;
-
   const backdrop = x.interpolate({ inputRange: [-W, 0], outputRange: [0, 0.35] });
   const away = (a) => (me ? formatDistance(haversine(me, a)) + ' away' : '');
   const desc = (a) => `${formatDistance(a.radius)} · ${a.mode === 'road' ? 'by road' : 'direct'}${me ? ' · ' + away(a) : ''}`;
@@ -81,8 +77,8 @@ export default function Drawer(props) {
   const others = active ? alarms.filter((a) => !trip.queue.includes(a.id)) : [];
 
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: '#000', opacity: backdrop }]}>
+    <View style={StyleSheet.absoluteFill} pointerEvents={open ? 'box-none' : 'none'}>
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: '#000', opacity: backdrop }]} pointerEvents={open ? 'auto' : 'none'}>
         <Pressable style={{ flex: 1 }} onPress={onClose} />
       </Animated.View>
       <Animated.View {...pan.panHandlers} style={[s.panel, { width: W, paddingTop: topInset + 10, transform: [{ translateX: x }] }]}>
