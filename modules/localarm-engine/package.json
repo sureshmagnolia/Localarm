@@ -1,0 +1,7 @@
+{
+  "name": "localarm-engine",
+  "version": "1.0.0",
+  "description": "Native Android alarm engine for Localarm: foreground location service, distance checks and alarm ringing",
+  "main": "index.js",
+  "private": true
+}

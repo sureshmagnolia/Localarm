@@ -10,13 +10,14 @@ import * as Notifications from 'expo-notifications';
 
 import { MAP_HTML } from './src/mapHtml';
 import { haversine, roadRoute, formatDistance } from './src/geo';
-import { setupNotifications } from './src/alarm';
 import { DEFAULTS, loadSettings } from './src/settings';
 import {
-  STATUS_KEY, getJSON, loadAlarms, loadSelection, saveSelection, loadTrip,
+  loadAlarms, loadSelection, saveSelection,
   upsertAlarm, deleteAlarm, newId, migrate,
 } from './src/store';
-import { startTrip, advance, stopAll, snoozeCurrent, updateQueue } from './src/tracker';
+import {
+  startTrip, advance, stopAll, snoozeCurrent, updateQueue, loadTrip, loadStatus, syncConfig, setLockScreenMode,
+} from './src/tracker';
 import SettingsScreen from './src/SettingsScreen';
 import AlarmEditor from './src/AlarmEditor';
 import Drawer from './src/ui/Drawer';
@@ -63,7 +64,7 @@ function Main() {
 
   // ---------- load + sync ----------
   const refresh = useCallback(async () => {
-    const [a, sel, t, st] = await Promise.all([loadAlarms(), loadSelection(), loadTrip(), getJSON(STATUS_KEY)]);
+    const [a, sel, t, st] = await Promise.all([loadAlarms(), loadSelection(), loadTrip(), loadStatus()]);
     setAlarms(a);
     setSelection(sel.filter((id) => a.some((x) => x.id === id)));
     setTrip(t);
@@ -74,17 +75,10 @@ function Main() {
 
   useEffect(() => {
     (async () => {
-      await setupNotifications().catch(() => {});
       await migrate().catch(() => {});
       setSettings(await loadSettings());
       await refresh();
     })();
-    const sub = Notifications.addNotificationResponseReceivedListener(async (resp) => {
-      if (resp.actionIdentifier === 'stop') await advance();
-      if (resp.actionIdentifier === 'stopall') await stopAll();
-      refreshRef.current();
-    });
-    return () => sub.remove();
   }, []);
 
   // live position for the map / distances
@@ -108,11 +102,11 @@ function Main() {
   useEffect(() => {
     if (!active) return;
     const tick = async () => {
-      const [t, st] = await Promise.all([loadTrip(), getJSON(STATUS_KEY)]);
+      const [t, st] = await Promise.all([loadTrip(), loadStatus()]);
       setTrip(t);
       setStatus(st);
     };
-    const id = setInterval(tick, 2000);
+    const id = setInterval(tick, 1000);
     const as = AppState.addEventListener('change', (s) => s === 'active' && refreshRef.current());
     return () => { clearInterval(id); as.remove(); };
   }, [active]);
@@ -297,6 +291,11 @@ function Main() {
     : current && me ? haversine(me, current) : null;
   const curRadius = current ? trip.radiusOverride || current.radius : null;
   const ringing = active && trip.triggered;
+
+  // Push alarm / settings edits to a running trip (the native engine keeps its own copy).
+  useEffect(() => { if (active) syncConfig(); }, [alarms, settings]);
+  // Show the ringing screen over the lock screen.
+  useEffect(() => { setLockScreenMode(ringing); }, [ringing]);
   const selectedAlarms = selection.map((id) => byId[id]).filter(Boolean);
 
   const openBattery = async () => {
