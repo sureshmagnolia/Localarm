@@ -2,7 +2,7 @@ import React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View, Platform, Linking, Alert } from 'react-native';
 import * as IntentLauncher from 'expo-intent-launcher';
 import Constants from 'expo-constants';
-import { SOUNDS, saveSettings, savePlaces } from './settings';
+import { SOUNDS, saveSettings } from './settings';
 import { preview } from './alarm';
 
 const GREEN = '#0E7C66';
@@ -29,21 +29,11 @@ function Section({ title, hint, children }) {
   );
 }
 
-export default function SettingsScreen({ visible, onClose, settings, setSettings, places, setPlaces, locked }) {
+export default function SettingsScreen({ visible, onClose, settings, setSettings, locked }) {
   const update = (patch) => {
     const next = { ...settings, ...patch };
     setSettings(next);
     saveSettings(next);
-  };
-
-  const removePlace = (i) => {
-    Alert.alert('Remove saved place?', places[i].name, [
-      { text: 'Cancel' },
-      { text: 'Remove', style: 'destructive', onPress: () => {
-        const next = places.filter((_, j) => j !== i);
-        setPlaces(next); savePlaces(next);
-      } },
-    ]);
   };
 
   const openBattery = async () => {
@@ -110,17 +100,6 @@ export default function SettingsScreen({ visible, onClose, settings, setSettings
             value={settings.accuracy}
             onChange={(v) => update({ accuracy: v })}
           />
-        </Section>
-
-        <Section title="Saved places" hint="Save a destination with ☆ on the main screen.">
-          {places.length === 0 ? (
-            <Text style={s.empty}>No saved places yet.</Text>
-          ) : places.map((p, i) => (
-            <View key={i} style={s.placeRow}>
-              <Text style={s.placeText} numberOfLines={2}>★ {p.name}</Text>
-              <Pressable onPress={() => removePlace(i)} hitSlop={10}><Text style={s.remove}>Remove</Text></Pressable>
-            </View>
-          ))}
         </Section>
 
         {Platform.OS === 'android' && (

@@ -3,7 +3,11 @@
 GPS arrival alarm for Android. Pick a destination, set how far before it you want to be woken, and Localarm rings, even with the screen off.
 
 ## Features
-- **Map** (OpenStreetMap, no API key): search a place or tap to drop a pin
+- **Multiple saved alarms**: name each one (place name auto-filled), set its own distance and mode
+- **Queue**: tick several alarms, order them with ▲▼; the app watches #1, then moves to #2 after you stop it
+- **Add places** by press-and-hold on the map, search, or typing/pasting coordinates (or a Google Maps link)
+- **Notification** shows the current alarm and the next one
+- **Map** (OpenStreetMap, no API key)
 - **Custom alarm distance** in metres or km, with quick presets
 - **Two distance modes**
   - *Straight line*: GPS only, works offline

@@ -64,3 +64,41 @@ export function formatDistance(m) {
   if (m < 1000) return `${Math.round(m)} m`;
   return `${(m / 1000).toFixed(m < 10000 ? 2 : 1)} km`;
 }
+
+// Short, readable place name for a point (Nominatim reverse geocoding).
+export async function reverseName(lat, lng) {
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=json&zoom=17&addressdetails=1&lat=${lat}&lon=${lng}`;
+    const res = await fetchWithTimeout(url, 8000);
+    if (!res.ok) return null;
+    const j = await res.json();
+    const a = j.address || {};
+    const main = j.name || a.amenity || a.building || a.shop || a.tourism || a.road || a.neighbourhood || a.suburb || a.village;
+    const area = a.village || a.town || a.city || a.suburb || a.county || a.state_district;
+    const parts = [main, area].filter(Boolean).filter((v, i, arr) => arr.indexOf(v) === i);
+    return parts.length ? parts.join(', ') : (j.display_name || '').split(',').slice(0, 2).join(',').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// Shorten a long search result name: "A, B, C, D, India" -> "A, B"
+export const shortName = (n) => (n || '').split(',').slice(0, 2).join(',').trim();
+
+// Accepts "10.7867, 76.6548", "10.7867 76.6548", a Google Maps link with @lat,lng or ?q=lat,lng
+export function parseCoords(text) {
+  if (!text) return null;
+  const t = String(text).trim();
+  const m =
+    t.match(/@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/) ||
+    t.match(/[?&](?:q|query|ll)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/) ||
+    t.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if (!m) return null;
+  const lat = parseFloat(m[1]);
+  const lng = parseFloat(m[2]);
+  if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return { lat, lng };
+}
+
+export const validLat = (v) => isFinite(v) && Math.abs(v) <= 90;
+export const validLng = (v) => isFinite(v) && Math.abs(v) <= 180;

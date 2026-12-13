@@ -41,6 +41,7 @@ export async function setupNotifications() {
   }
   await Notifications.setNotificationCategoryAsync(CATEGORY_ID, [
     { identifier: 'stop', buttonTitle: 'Stop alarm', options: { opensAppToForeground: true } },
+    { identifier: 'stopall', buttonTitle: 'Stop all', options: { opensAppToForeground: true } },
   ]);
 }
 
@@ -62,7 +63,7 @@ async function startSound(soundKey, volume) {
 }
 
 // onAutoStop: called if the user set an auto-stop time and nobody pressed STOP.
-export async function ring(targetName, distanceText, onAutoStop) {
+export async function ring(targetName, distanceText, nextName, onAutoStop) {
   const st = await loadSettings();
   const snd = SOUNDS[st.sound] || SOUNDS.alarm;
   try {
@@ -74,7 +75,7 @@ export async function ring(targetName, distanceText, onAutoStop) {
   await Notifications.scheduleNotificationAsync({
     content: {
       title: '📍 You are almost there!',
-      body: `${targetName || 'Destination'} — ${distanceText} left`,
+      body: `${targetName || 'Destination'} — ${distanceText} left` + (nextName ? `\nNext: ${nextName}` : ''),
       sound: snd.name,
       priority: Notifications.AndroidNotificationPriority.MAX,
       sticky: true,
