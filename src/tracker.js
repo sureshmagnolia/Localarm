@@ -65,6 +65,8 @@ async function handleLocation(loc) {
 
   st.distance = distance;
   st.source = source;
+  // Distance when this alarm became current – used for the progress bar.
+  if (st.startDistance == null || st.startDistance < distance) st.startDistance = distance;
   await setJSON(STATUS_KEY, st);
 
   if (!trip.triggered && distance <= radius) {

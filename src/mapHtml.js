@@ -12,6 +12,7 @@ export const MAP_HTML = `<!DOCTYPE html>
   .pin{width:28px;height:28px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center}
   .pin span{transform:rotate(45deg);color:#fff;font:bold 13px sans-serif}
   .lbl{background:rgba(255,255,255,.9);border:none;box-shadow:0 1px 3px rgba(0,0,0,.3);font:600 11px sans-serif;padding:1px 5px;border-radius:6px}
+  .leaflet-control-attribution{font-size:9px!important;background:rgba(255,255,255,.6)!important}
   .err{position:absolute;top:40%;left:0;right:0;text-align:center;font:14px sans-serif;color:#555}
   .ring{position:absolute;width:70px;height:70px;margin:-35px 0 0 -35px;border-radius:50%;border:3px solid #E8A400;pointer-events:none;animation:grow .6s ease-out forwards}
   @keyframes grow{from{transform:scale(.2);opacity:1}to{transform:scale(1);opacity:0}}
@@ -23,7 +24,8 @@ export const MAP_HTML = `<!DOCTYPE html>
     document.body.innerHTML = '<div class="err">Map needs internet to load.<br>Alarms still work.</div>';
     send({type:'error'});
   } else {
-  var map = L.map('map', {zoomControl:false, attributionControl:true}).setView([10.85, 76.27], 7);
+  var map = L.map('map', {zoomControl:false, attributionControl:false}).setView([10.85, 76.27], 7);
+  L.control.attribution({position:'topright', prefix:false}).addTo(map);
 
   // ---- free tile servers with automatic fallback ----
   var OSM_ATTR = '&copy; OpenStreetMap contributors';
@@ -47,7 +49,7 @@ export const MAP_HTML = `<!DOCTYPE html>
   });
   useLayer(0);
   L.control.layers(layers, null, {position:'topright'}).addTo(map);
-  L.control.zoom({position:'bottomright'}).addTo(map);
+  var padBottom = 220;
 
   // ---- press-and-hold to mark a place ----
   var holdTimer = null, start = null, el = map.getContainer();
@@ -85,6 +87,7 @@ export const MAP_HTML = `<!DOCTYPE html>
   }
 
   window.update = function(s){
+    if (s.padBottom) padBottom = s.padBottom;
     if (s.me) {
       var ll = [s.me.lat, s.me.lng];
       if (!meMarker) meMarker = L.marker(ll, {interactive:false, icon: L.divIcon({className:'', html:'<div class="me"></div>', iconSize:[22,22], iconAnchor:[11,11]})}).addTo(map);
@@ -116,12 +119,12 @@ export const MAP_HTML = `<!DOCTYPE html>
       (s.fit === 'all' ? (s.alarms||[]).filter(function(a){return a.state!=='idle';}) : []).forEach(function(a){ pts.push([a.lat, a.lng]); });
       if (s.fit && s.fit.lat) pts.push([s.fit.lat, s.fit.lng]);
       if (s.draft) pts.push([s.draft.lat, s.draft.lng]);
-      if (pts.length > 1) map.fitBounds(L.latLngBounds(pts), {padding:[50,50], maxZoom:15});
+      if (pts.length > 1) map.fitBounds(L.latLngBounds(pts), {paddingTopLeft:[40,90], paddingBottomRight:[40,padBottom+30], maxZoom:15});
       else if (pts.length === 1) map.setView(pts[0], 15);
       centered = true;
     }
   };
-  window.centerOn = function(lat, lng, z){ map.setView([lat, lng], z || 15); };
+  window.centerOn = function(lat, lng, z){ map.setView([lat, lng], z || Math.max(map.getZoom(), 15)); };
   send({type:'ready'});
   }
 </script></body></html>`;

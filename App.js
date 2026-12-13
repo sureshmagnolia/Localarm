@@ -1,16 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator, Alert, AppState, FlatList, Keyboard, Linking, Pressable, ScrollView,
-  StyleSheet, Text, TextInput, View,
-} from 'react-native';
+import { Alert, AppState, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import * as IntentLauncher from 'expo-intent-launcher';
+import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 
 import { MAP_HTML } from './src/mapHtml';
-import { haversine, roadRoute, searchPlaces, formatDistance, shortName } from './src/geo';
+import { haversine, roadRoute, formatDistance } from './src/geo';
 import { setupNotifications } from './src/alarm';
 import { DEFAULTS, loadSettings } from './src/settings';
 import {
@@ -20,10 +19,11 @@ import {
 import { startTrip, advance, stopAll, snoozeCurrent, updateQueue } from './src/tracker';
 import SettingsScreen from './src/SettingsScreen';
 import AlarmEditor from './src/AlarmEditor';
+import Drawer from './src/ui/Drawer';
+import TripCard from './src/ui/TripCard';
+import AddSheet from './src/ui/AddSheet';
+import { C, shadow } from './src/ui/theme';
 
-const GREEN = '#0E7C66';
-const AMBER = '#E8A400';
-const RED = '#B3261E';
 
 export default function App() {
   return (
@@ -48,9 +48,10 @@ function Main() {
   const [settings, setSettings] = useState(DEFAULTS);
   const [showSettings, setShowSettings] = useState(false);
 
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState([]);
-  const [searching, setSearching] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [cardH, setCardH] = useState(200);
+  const insets = useSafeAreaInsets();
   const [busy, setBusy] = useState(false);
   const [route, setRoute] = useState(null);
   const fitNext = useRef('all');
@@ -153,13 +154,15 @@ function Main() {
       route: route,
       draft: editing ? draft : null,
       fit: fitNext.current,
+      padBottom: cardH,
     };
     fitNext.current = null;
     web.current.injectJavaScript(`window.update && window.update(${JSON.stringify(payload)}); true;`);
-  }, [mapReady, me, status, alarms, selection, trip, route, draft, editing]);
+  }, [mapReady, me, status, alarms, selection, trip, route, draft, editing, cardH]);
 
   // ---------- actions ----------
   const openEditor = (a) => {
+    setMenuOpen(false);
     setEditing(a);
     setDraft(a && a.lat != null ? { lat: a.lat, lng: a.lng, radius: a.radius || 1000 } : null);
     if (a && a.lat != null) fitNext.current = { lat: a.lat, lng: a.lng };
@@ -276,6 +279,7 @@ function Main() {
     try {
       if (!(await ensurePermissions())) return;
       await startTrip(selection);
+      setMenuOpen(false);
       fitNext.current = 'all';
       await refresh();
     } catch (e) {
@@ -287,206 +291,130 @@ function Main() {
   const onNext = async () => { await advance(); await refresh(); };
   const onSnooze = async () => { await snoozeCurrent(settings.snoozeFactor || 0.5); await refresh(); };
 
-  const doSearch = async () => {
-    if (!query.trim()) return;
-    setSearching(true);
-    try {
-      const r = await searchPlaces(query.trim());
-      setResults(r);
-      if (!r.length) Alert.alert('No places found', 'Try another name, or press and hold on the map.');
-    } catch {
-      Alert.alert('Search failed', 'Check your internet connection, or press and hold on the map.');
-    } finally { setSearching(false); }
-  };
-
-  const pickResult = (r) => {
-    setResults([]);
-    Keyboard.dismiss();
-    openEditor({ name: shortName(r.name), lat: r.lat, lng: r.lng, radius: 1000, mode: 'direct' });
-  };
-
   // ---------- derived ----------
   const remaining = active && status && status.alarmId === trip.queue[0]
     ? status.distance
     : current && me ? haversine(me, current) : null;
   const curRadius = current ? trip.radiusOverride || current.radius : null;
   const ringing = active && trip.triggered;
+  const selectedAlarms = selection.map((id) => byId[id]).filter(Boolean);
 
-  const sortedIdle = useMemo(() => {
-    const sel = selection.map((id) => byId[id]).filter(Boolean);
-    const rest = alarms.filter((a) => !selection.includes(a.id));
-    return [...sel, ...rest];
-  }, [alarms, selection, byId]);
+  const openBattery = async () => {
+    setMenuOpen(false);
+    if (Platform.OS !== 'android') { Linking.openSettings(); return; }
+    Alert.alert(
+      'Keep Localarm running',
+      'On the next screen find Localarm and choose "Don\'t optimise" / "Unrestricted". Also make sure Location is set to "Allow all the time".',
+      [
+        { text: 'App permissions', onPress: () => Linking.openSettings() },
+        { text: 'Battery settings', onPress: async () => {
+          try { await IntentLauncher.startActivityAsync(IntentLauncher.ActivityAction.IGNORE_BATTERY_OPTIMIZATION_SETTINGS); }
+          catch { Linking.openSettings(); }
+        } },
+      ],
+    );
+  };
 
-  const describe = (a) =>
-    `${formatDistance(a.radius)} before · ${a.mode === 'road' ? 'by road' : 'straight line'}` +
-    (me ? ` · ${formatDistance(haversine(me, a))} away` : '');
+  const afterSheet = (fn) => { setAddOpen(false); setTimeout(fn, 300); };
+
+  const centerOnMe = () => {
+    const p = me || (status && status.me);
+    if (!p) { Alert.alert('Finding you…', 'Waiting for a GPS fix.'); return; }
+    web.current && web.current.injectJavaScript(`window.centerOn && window.centerOn(${p.lat}, ${p.lng}); true;`);
+  };
 
   // ---------- UI ----------
   return (
-    <SafeAreaView style={s.root} edges={['top', 'bottom']}>
+    <View style={s.root}>
       <StatusBar style="dark" />
-      <View style={s.searchRow}>
-        <TextInput
-          style={s.search}
-          placeholder="Search a place to add an alarm"
-          value={query}
-          onChangeText={setQuery}
-          onSubmitEditing={doSearch}
-          returnKeyType="search"
-        />
-        <Pressable style={s.searchBtn} onPress={doSearch}>
-          {searching ? <ActivityIndicator color="#fff" /> : <Text style={s.searchBtnText}>Go</Text>}
-        </Pressable>
-        <Pressable style={s.gear} onPress={() => setShowSettings(true)} hitSlop={6}>
-          <Text style={s.gearText}>⚙︎</Text>
-        </Pressable>
-      </View>
-      {results.length > 0 && (
-        <View style={s.results}>
-          <FlatList
-            keyboardShouldPersistTaps="handled"
-            data={results}
-            keyExtractor={(_, i) => String(i)}
-            renderItem={({ item }) => (
-              <Pressable style={s.resultItem} onPress={() => pickResult(item)}>
-                <Text numberOfLines={2}>{item.name}</Text>
-              </Pressable>
-            )}
-            ListFooterComponent={
-              <Pressable style={[s.resultItem, { alignItems: 'center' }]} onPress={() => setResults([])}>
-                <Text style={{ color: '#888' }}>Close</Text>
-              </Pressable>
-            }
-          />
+      <WebView
+        ref={web}
+        originWhitelist={['*']}
+        source={{ html: MAP_HTML, baseUrl: 'https://localarm.app/' }}
+        onMessage={onMapMessage}
+        javaScriptEnabled
+        domStorageEnabled
+        applicationNameForUserAgent="Localarm/1.0 (github.com/sureshmagnolia/localarm)"
+        style={StyleSheet.absoluteFill}
+      />
+
+      {/* top-left menu button */}
+      <Pressable style={[s.menuBtn, { top: insets.top + 10 }]} onPress={() => setMenuOpen(true)}>
+        <Icon name="menu" size={24} color={C.ink} />
+        {(active || selection.length > 0) && (
+          <View style={[s.menuBadge, { backgroundColor: active ? C.green : C.amber }]}>
+            <Text style={s.menuBadgeText}>{active ? trip.queue.length : selection.length}</Text>
+          </View>
+        )}
+      </Pressable>
+      {!active && alarms.length === 0 && (
+        <View style={[s.hintBubble, { top: insets.top + 14 }]} pointerEvents="none">
+          <Icon name="gesture-tap-hold" size={16} color={C.green} />
+          <Text style={s.hintText}>Press & hold the map to add a place</Text>
         </View>
       )}
 
-      <View style={s.mapWrap}>
-        <WebView
-          ref={web}
-          originWhitelist={['*']}
-          source={{ html: MAP_HTML, baseUrl: 'https://localarm.app/' }}
-          onMessage={onMapMessage}
-          javaScriptEnabled
-          domStorageEnabled
-          applicationNameForUserAgent="Localarm/1.0 (github.com/sureshmagnolia/localarm)"
-          style={{ flex: 1 }}
-        />
-        <Text style={s.mapHint}>Press and hold the map to add a place</Text>
+      {/* right-side floating buttons */}
+      <View style={[s.fabCol, { bottom: cardH + 14 }]} pointerEvents="box-none">
+        <Pressable style={s.fabSmall} onPress={centerOnMe}>
+          <Icon name="crosshairs-gps" size={22} color={C.ink} />
+        </Pressable>
+        <Pressable style={s.fab} onPress={() => setAddOpen(true)}>
+          <Icon name="plus" size={30} color="#fff" />
+        </Pressable>
       </View>
 
-      <ScrollView style={s.panel} contentContainerStyle={{ paddingBottom: 10 }} keyboardShouldPersistTaps="handled">
-        {active ? (
-          <>
-            <View style={s.nowCard}>
-              <Text style={s.nowLabel}>NOW WATCHING</Text>
-              <Text style={s.nowName} numberOfLines={2}>{current ? current.name : '—'}</Text>
-              <View style={s.bigRow}>
-                <View>
-                  <Text style={s.label}>Remaining</Text>
-                  <Text style={s.big}>{formatDistance(remaining)}</Text>
-                </View>
-                <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={s.label}>Rings at</Text>
-                  <Text style={[s.big, { color: GREEN }]}>{formatDistance(curRadius)}</Text>
-                </View>
-              </View>
-              {status && status.alarmId === trip.queue[0] && (
-                <Text style={s.small}>
-                  {status.source}{status.accuracy ? ` · GPS ±${Math.round(status.accuracy)} m` : ''}
-                  {status.error ? `\n${status.error}` : ''}
-                </Text>
-              )}
-              <Text style={s.nextLine}>
-                {nextAlarm ? `Next: ${nextAlarm.name}` : 'This is the last alarm'}
-                {trip.queue.length > 2 ? `  (+${trip.queue.length - 2} more)` : ''}
-              </Text>
-              <View style={[s.row, { marginTop: 10 }]}>
-                <Pressable style={[s.btn, s.btnGhost]} onPress={onNext}>
-                  <Text style={[s.btnText, { color: '#333' }]}>{nextAlarm ? 'Skip to next' : 'Finish'}</Text>
-                </Pressable>
-                <Pressable style={[s.btn, { backgroundColor: RED }]} onPress={onStopAll}>
-                  <Text style={s.btnText}>Stop all</Text>
-                </Pressable>
-              </View>
-            </View>
+      <TripCard
+        active={active}
+        current={current}
+        next={nextAlarm}
+        remaining={remaining}
+        radius={curRadius}
+        status={status && active && status.alarmId === trip.queue[0] ? status : null}
+        queueLen={trip.queue.length}
+        selected={selectedAlarms}
+        onStart={onStart}
+        onNext={onNext}
+        onStopAll={() => Alert.alert('Stop all alarms?', 'This ends the trip.', [{ text: 'Cancel' }, { text: 'Stop all', style: 'destructive', onPress: onStopAll }])}
+        onOpenMenu={() => setMenuOpen(true)}
+        onAdd={() => setAddOpen(true)}
+        busy={busy}
+        bottomInset={insets.bottom}
+        onLayout={(e) => setCardH(Math.round(e.nativeEvent.layout.height))}
+      />
 
-            <Text style={s.section}>Queue</Text>
-            {trip.queue.map((id, i) => {
-              const a = byId[id];
-              if (!a) return null;
-              const last = i === trip.queue.length - 1;
-              return (
-                <View key={id} style={[s.item, i === 0 && { borderColor: GREEN }]}>
-                  <View style={[s.badge, { backgroundColor: i === 0 ? GREEN : AMBER }]}><Text style={s.badgeText}>{i + 1}</Text></View>
-                  <Pressable style={{ flex: 1 }} onPress={() => openEditor(a)}>
-                    <Text style={s.itemName} numberOfLines={1}>{a.name}</Text>
-                    <Text style={s.itemSub} numberOfLines={1}>{describe(a)}</Text>
-                  </Pressable>
-                  <Pressable onPress={() => moveInQueue(id, -1)} disabled={i === 0} hitSlop={6} style={s.arrow}><Text style={[s.arrowText, i === 0 && s.dim]}>▲</Text></Pressable>
-                  <Pressable onPress={() => moveInQueue(id, 1)} disabled={last} hitSlop={6} style={s.arrow}><Text style={[s.arrowText, last && s.dim]}>▼</Text></Pressable>
-                  {i > 0 && <Pressable onPress={() => removeFromQueue(id)} hitSlop={6} style={s.arrow}><Text style={[s.arrowText, { color: RED }]}>✕</Text></Pressable>}
-                </View>
-              );
-            })}
-            {alarms.some((a) => !trip.queue.includes(a.id)) && <Text style={s.section}>Other saved alarms</Text>}
-            {alarms.filter((a) => !trip.queue.includes(a.id)).map((a) => (
-              <View key={a.id} style={s.item}>
-                <Pressable style={{ flex: 1 }} onPress={() => openEditor(a)}>
-                  <Text style={s.itemName} numberOfLines={1}>{a.name}</Text>
-                  <Text style={s.itemSub} numberOfLines={1}>{describe(a)}</Text>
-                </Pressable>
-                <Pressable style={s.addQ} onPress={() => addToQueue(a.id)}><Text style={s.addQText}>+ Queue</Text></Pressable>
-              </View>
-            ))}
-          </>
-        ) : (
-          <>
-            <View style={[s.row, { justifyContent: 'space-between' }]}>
-              <Text style={s.section}>My alarms ({alarms.length})</Text>
-              <Pressable onPress={() => openEditor({ radius: 1000, mode: 'direct' })} hitSlop={8}>
-                <Text style={s.link}>+ Add by coordinates</Text>
-              </Pressable>
-            </View>
-            {alarms.length === 0 && (
-              <Text style={s.empty}>
-                No alarms yet. Press and hold a spot on the map, search for a place above, or add coordinates.
-              </Text>
-            )}
-            {alarms.length > 0 && (
-              <Text style={s.small}>Tick alarms for this trip. Numbers show the order they ring; ▲▼ changes it. ✎ edits.</Text>
-            )}
-            {sortedIdle.map((a) => {
-              const i = selection.indexOf(a.id);
-              const on = i >= 0;
-              return (
-                <View key={a.id} style={[s.item, on && { borderColor: AMBER, backgroundColor: '#FFFBF0' }]}>
-                  <Pressable onPress={() => toggleSelect(a.id)} hitSlop={8} style={[s.check, on && { backgroundColor: AMBER, borderColor: AMBER }]}>
-                    <Text style={s.checkText}>{on ? i + 1 : ''}</Text>
-                  </Pressable>
-                  <Pressable style={{ flex: 1 }} onPress={() => toggleSelect(a.id)} onLongPress={() => openEditor(a)}>
-                    <Text style={s.itemName} numberOfLines={1}>{a.name}</Text>
-                    <Text style={s.itemSub} numberOfLines={1}>{describe(a)}</Text>
-                  </Pressable>
-                  {on && (
-                    <>
-                      <Pressable onPress={() => moveInSelection(a.id, -1)} disabled={i === 0} hitSlop={6} style={s.arrow}><Text style={[s.arrowText, i === 0 && s.dim]}>▲</Text></Pressable>
-                      <Pressable onPress={() => moveInSelection(a.id, 1)} disabled={i === selection.length - 1} hitSlop={6} style={s.arrow}><Text style={[s.arrowText, i === selection.length - 1 && s.dim]}>▼</Text></Pressable>
-                    </>
-                  )}
-                  <Pressable onPress={() => openEditor(a)} hitSlop={6} style={s.arrow}><Text style={s.edit}>✎</Text></Pressable>
-                </View>
-              );
-            })}
-            <Pressable style={[s.mainBtn, (busy || !selection.length) && { opacity: 0.5 }]} onPress={onStart} disabled={busy}>
-              <Text style={s.mainBtnText}>
-                {busy ? 'Starting…' : selection.length > 1 ? `Start ${selection.length} alarms in order` : 'Start alarm'}
-              </Text>
-            </Pressable>
-          </>
-        )}
-      </ScrollView>
+      <Drawer
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        topInset={insets.top}
+        bottomInset={insets.bottom}
+        me={me}
+        alarms={alarms}
+        byId={byId}
+        selection={selection}
+        trip={trip}
+        active={active}
+        busy={busy}
+        onToggle={toggleSelect}
+        onMoveSel={moveInSelection}
+        onEdit={openEditor}
+        onStart={onStart}
+        onMoveQueue={moveInQueue}
+        onRemoveQueue={removeFromQueue}
+        onAddQueue={addToQueue}
+        onAdd={() => { setMenuOpen(false); setAddOpen(true); }}
+        onSettings={() => { setMenuOpen(false); setShowSettings(true); }}
+        onBattery={openBattery}
+      />
+
+      <AddSheet
+        visible={addOpen}
+        me={me}
+        onClose={() => setAddOpen(false)}
+        onPick={(p) => afterSheet(() => openEditor({ ...p, radius: 1000, mode: 'direct' }))}
+        onCoordinates={() => afterSheet(() => openEditor({ radius: 1000, mode: 'direct' }))}
+        onHere={() => afterSheet(() => me ? openEditor({ lat: me.lat, lng: me.lng, radius: 1000, mode: 'direct' }) : Alert.alert('Finding you…', 'Waiting for a GPS fix.'))}
+      />
 
       <AlarmEditor
         visible={!!editing}
@@ -507,76 +435,55 @@ function Main() {
       />
 
       {ringing && (
-        <View style={s.overlay}>
+        <View style={[s.overlay, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }]}>
+          <Icon name="bell-ring" size={54} color="#fff" />
           <Text style={s.overlayTitle}>Wake up!</Text>
-          <Text style={s.overlayText}>{current ? current.name : 'Destination'}</Text>
-          <Text style={s.overlayDist}>{formatDistance(remaining)} left</Text>
+          <Text style={s.overlayText} numberOfLines={2}>{current ? current.name : 'Destination'}</Text>
+          <Text style={s.overlayDist}>{formatDistance(remaining)} to go</Text>
           <Pressable style={s.stopBig} onPress={onNext}>
             <Text style={s.stopBigText}>STOP</Text>
           </Pressable>
-          <Text style={s.overlayNext}>{nextAlarm ? `Then watching: ${nextAlarm.name}` : 'Last alarm of this trip'}</Text>
-          <Pressable style={s.snooze} onPress={onSnooze}>
-            <Text style={s.snoozeText}>{`Remind me again at ${settings.snoozeFactor === 0.25 ? '¼' : '½'} the distance`}</Text>
-          </Pressable>
-          {nextAlarm && (
-            <Pressable style={s.snooze} onPress={onStopAll}><Text style={s.snoozeText}>Stop all alarms</Text></Pressable>
-          )}
+          <View style={s.overlayNextBox}>
+            <Icon name={nextAlarm ? 'arrow-right-circle' : 'flag-checkered'} size={18} color="#fff" />
+            <Text style={s.overlayNext} numberOfLines={1}>{nextAlarm ? `Next: ${nextAlarm.name}` : 'Last alarm of this trip'}</Text>
+          </View>
+          <View style={s.overlayRow}>
+            <Pressable style={s.overlayBtn} onPress={onSnooze}>
+              <Icon name="alarm-snooze" size={18} color="#fff" />
+              <Text style={s.overlayBtnText}>{`Again at ${settings.snoozeFactor === 0.25 ? '¼' : '½'}`}</Text>
+            </Pressable>
+            {nextAlarm && (
+              <Pressable style={s.overlayBtn} onPress={onStopAll}>
+                <Icon name="stop-circle-outline" size={18} color="#fff" />
+                <Text style={s.overlayBtnText}>Stop all</Text>
+              </Pressable>
+            )}
+          </View>
         </View>
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#fff' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  searchRow: { flexDirection: 'row', padding: 8, gap: 8 },
-  search: { flex: 1, borderWidth: 1, borderColor: '#ccd', borderRadius: 10, paddingHorizontal: 12, height: 44, fontSize: 15 },
-  searchBtn: { backgroundColor: GREEN, borderRadius: 10, paddingHorizontal: 16, justifyContent: 'center' },
-  searchBtnText: { color: '#fff', fontWeight: '700' },
-  gear: { width: 44, height: 44, borderRadius: 10, borderWidth: 1, borderColor: '#ccd', alignItems: 'center', justifyContent: 'center' },
-  gearText: { fontSize: 22, color: '#333' },
-  results: { position: 'absolute', top: 60, left: 8, right: 8, maxHeight: 300, backgroundColor: '#fff', zIndex: 10, borderRadius: 10, elevation: 8 },
-  resultItem: { padding: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: '#ddd' },
-  mapWrap: { flex: 1, minHeight: 200 },
-  mapHint: { position: 'absolute', top: 8, left: 8, backgroundColor: 'rgba(255,255,255,.88)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 12, fontSize: 12, color: '#444' },
-  panel: { maxHeight: '48%', paddingHorizontal: 12, paddingTop: 8, borderTopWidth: 1, borderColor: '#eee' },
-  section: { fontSize: 13, fontWeight: '800', color: '#444', marginTop: 10, marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5 },
-  link: { color: GREEN, fontWeight: '700', marginTop: 6 },
-  empty: { color: '#888', marginVertical: 10, lineHeight: 20 },
-  small: { fontSize: 12, color: '#777', marginBottom: 4 },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 8, borderWidth: 1, borderColor: '#e3e6e8', borderRadius: 12, padding: 10, marginTop: 6 },
-  itemName: { fontSize: 15, fontWeight: '700', color: '#222' },
-  itemSub: { fontSize: 12, color: '#777', marginTop: 1 },
-  check: { width: 28, height: 28, borderRadius: 8, borderWidth: 2, borderColor: '#aab', alignItems: 'center', justifyContent: 'center' },
-  checkText: { color: '#fff', fontWeight: '900' },
-  badge: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
-  badgeText: { color: '#fff', fontWeight: '900' },
-  arrow: { paddingHorizontal: 6, paddingVertical: 4 },
-  arrowText: { fontSize: 16, color: '#555' },
-  dim: { color: '#ccc' },
-  edit: { fontSize: 18, color: GREEN },
-  addQ: { borderWidth: 1, borderColor: GREEN, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 4 },
-  addQText: { color: GREEN, fontWeight: '700', fontSize: 12 },
-  nowCard: { borderWidth: 2, borderColor: GREEN, borderRadius: 14, padding: 12, backgroundColor: '#F2FAF7' },
-  nowLabel: { fontSize: 11, fontWeight: '800', color: GREEN, letterSpacing: 1 },
-  nowName: { fontSize: 18, fontWeight: '800', color: '#111', marginTop: 2 },
-  nextLine: { fontSize: 14, color: '#6B5200', fontWeight: '600', marginTop: 6 },
-  bigRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 4 },
-  big: { fontSize: 28, fontWeight: '800', color: '#111' },
-  label: { fontSize: 11, color: '#666', marginTop: 6, textTransform: 'uppercase', letterSpacing: 0.5 },
-  btn: { flex: 1, backgroundColor: GREEN, borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
-  btnGhost: { backgroundColor: '#e6ebea' },
-  btnText: { color: '#fff', fontWeight: '800', fontSize: 15 },
-  mainBtn: { backgroundColor: GREEN, borderRadius: 12, paddingVertical: 15, alignItems: 'center', marginTop: 12 },
-  mainBtnText: { color: '#fff', fontSize: 17, fontWeight: '800' },
-  overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: RED, alignItems: 'center', justifyContent: 'center', padding: 24, zIndex: 50 },
-  overlayTitle: { color: '#fff', fontSize: 44, fontWeight: '900' },
-  overlayText: { color: '#fff', fontSize: 18, fontWeight: '700', textAlign: 'center', marginTop: 8 },
-  overlayDist: { color: '#fff', fontSize: 30, fontWeight: '800', marginTop: 12 },
-  overlayNext: { color: '#fff', fontSize: 15, marginTop: 18, textAlign: 'center' },
-  stopBig: { marginTop: 32, backgroundColor: '#fff', width: 180, height: 180, borderRadius: 90, alignItems: 'center', justifyContent: 'center' },
-  stopBigText: { color: RED, fontSize: 36, fontWeight: '900' },
-  snooze: { marginTop: 16, padding: 8 },
-  snoozeText: { color: '#fff', textDecorationLine: 'underline', fontSize: 15 },
+  root: { flex: 1, backgroundColor: '#e8eef0' },
+  menuBtn: { position: 'absolute', left: 14, width: 48, height: 48, borderRadius: 16, backgroundColor: C.white, alignItems: 'center', justifyContent: 'center', ...shadow },
+  menuBadge: { position: 'absolute', top: -4, right: -4, minWidth: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5, borderWidth: 2, borderColor: C.white },
+  menuBadgeText: { color: '#fff', fontSize: 11, fontWeight: '900' },
+  hintBubble: { position: 'absolute', left: 72, right: 70, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.95)', paddingHorizontal: 12, paddingVertical: 9, borderRadius: 14, ...shadow, elevation: 3 },
+  hintText: { fontSize: 13, fontWeight: '700', color: C.ink, flexShrink: 1 },
+  fabCol: { position: 'absolute', right: 14, alignItems: 'center', gap: 12 },
+  fab: { width: 60, height: 60, borderRadius: 20, backgroundColor: C.green, alignItems: 'center', justifyContent: 'center', ...shadow },
+  fabSmall: { width: 46, height: 46, borderRadius: 23, backgroundColor: C.white, alignItems: 'center', justifyContent: 'center', ...shadow },
+  overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: C.red, alignItems: 'center', justifyContent: 'center', padding: 24, zIndex: 50 },
+  overlayTitle: { color: '#fff', fontSize: 44, fontWeight: '900', marginTop: 6 },
+  overlayText: { color: '#fff', fontSize: 20, fontWeight: '800', textAlign: 'center', marginTop: 6 },
+  overlayDist: { color: 'rgba(255,255,255,0.9)', fontSize: 22, fontWeight: '700', marginTop: 8 },
+  stopBig: { marginTop: 30, backgroundColor: '#fff', width: 180, height: 180, borderRadius: 90, alignItems: 'center', justifyContent: 'center', ...shadow },
+  stopBigText: { color: C.red, fontSize: 38, fontWeight: '900', letterSpacing: 1 },
+  overlayNextBox: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 26, backgroundColor: 'rgba(0,0,0,0.18)', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 14, maxWidth: '100%' },
+  overlayNext: { color: '#fff', fontSize: 15, fontWeight: '700', flexShrink: 1 },
+  overlayRow: { flexDirection: 'row', gap: 12, marginTop: 16 },
+  overlayBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.7)', borderRadius: 14, paddingHorizontal: 14, paddingVertical: 9 },
+  overlayBtnText: { color: '#fff', fontWeight: '800' },
 });
