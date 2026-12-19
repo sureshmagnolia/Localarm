@@ -1,11 +1,10 @@
 // "+" sheet: search a place by name, or jump to entering coordinates.
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, FlatList, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { MaterialCommunityIcons as Icon } from '@expo/vector-icons';
-import useKeyboardLift from './useKeyboardLift';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Sheet from './Sheet';
 import { searchPlaces, parseCoords, shortName, formatDistance, haversine } from '../geo';
 import { C } from './theme';
 
@@ -15,8 +14,6 @@ export default function AddSheet({ visible, onClose, onPick, onCoordinates, onHe
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
   const input = useRef(null);
-  const { lift, keyboardOpen, onContainerLayout, space } = useKeyboardLift();
-  const insets = useSafeAreaInsets();
 
   useEffect(() => {
     if (visible) { setQ(''); setResults([]); setMsg(''); setTimeout(() => input.current && input.current.focus(), 350); }
@@ -39,10 +36,7 @@ export default function AddSheet({ visible, onClose, onPick, onCoordinates, onHe
   };
 
   return (
-    <Modal visible={visible} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={onClose}>
-      <View style={s.backdrop} onLayout={onContainerLayout}>
-        <Pressable style={{ flex: 1 }} onPress={onClose} />
-        <View style={[s.sheet, { marginBottom: lift, maxHeight: space ? space - insets.top - 8 : undefined, paddingBottom: (keyboardOpen ? 12 : 24) + (keyboardOpen ? 0 : insets.bottom) }]}>
+    <Sheet visible={visible} onClose={onClose}>
           <View style={s.grab} />
           <View style={s.headRow}>
             <Text style={s.h}>Add an alarm</Text>
@@ -67,7 +61,7 @@ export default function AddSheet({ visible, onClose, onPick, onCoordinates, onHe
 
           {results.length > 0 ? (
             <FlatList
-              style={{ maxHeight: keyboardOpen ? Math.max(120, space - insets.top - 200) : 300 }}
+              style={{ flexGrow: 0, flexShrink: 1 }}
               keyboardShouldPersistTaps="handled"
               data={results}
               keyExtractor={(_, i) => String(i)}
@@ -103,9 +97,7 @@ export default function AddSheet({ visible, onClose, onPick, onCoordinates, onHe
               <Text style={s.tip}>Tip: press and hold anywhere on the map at any time to drop a new alarm there.</Text>
             </>
           )}
-        </View>
-      </View>
-    </Modal>
+    </Sheet>
   );
 }
 

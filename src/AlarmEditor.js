@@ -1,12 +1,11 @@
 // Bottom sheet for creating / editing one alarm: name, coordinates, distance, mode.
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView,
+  ActivityIndicator, Alert, Platform, Pressable, ScrollView,
   StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { formatDistance, parseCoords, reverseName, validLat, validLng } from './geo';
-import useKeyboardLift from './ui/useKeyboardLift';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Sheet from './ui/Sheet';
 
 const GREEN = '#0E7C66';
 const PRESETS = [200, 500, 1000, 2000, 5000, 10000];
@@ -23,8 +22,13 @@ export default function AlarmEditor({ visible, initial, me, onSave, onDelete, on
   const [looking, setLooking] = useState(false);
   const nameTouched = useRef(false);
   const lookupFor = useRef('');
-  const { lift, keyboardOpen, onContainerLayout, space } = useKeyboardLift();
-  const insets = useSafeAreaInsets();
+  const scroller = useRef(null);
+  const fieldY = useRef({});
+  // Bring the tapped field into view once the keyboard has opened.
+  const reveal = (key) => setTimeout(() => {
+    const y = fieldY.current[key];
+    if (scroller.current && y != null) scroller.current.scrollTo({ y: Math.max(0, y - 10), animated: true });
+  }, 350);
 
   const isNew = !initial || !initial.id;
 
@@ -106,43 +110,41 @@ export default function AlarmEditor({ visible, initial, me, onSave, onDelete, on
   };
 
   return (
-    <Modal visible={visible} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={onCancel}>
-      <View style={s.backdrop} onLayout={onContainerLayout}>
-        <Pressable style={{ flex: 1 }} onPress={onCancel} />
-        <View style={[s.sheet, { marginBottom: lift, maxHeight: space ? (keyboardOpen ? space - insets.top - 8 : space * 0.82) : '78%', paddingBottom: (keyboardOpen ? 12 : 24) + (keyboardOpen ? 0 : insets.bottom) }]}>
+    <Sheet visible={visible} onClose={onCancel} maxFraction={0.82}>
           <View style={s.grab} />
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 12 }}>
+          <ScrollView ref={scroller} style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 12 }}>
             <Text style={s.h}>{isNew ? 'New alarm' : 'Edit alarm'}</Text>
 
-            <Text style={s.label}>Name</Text>
+            <Text style={s.label} onLayout={(e) => { fieldY.current.name = e.nativeEvent.layout.y; }}>Name</Text>
             <View style={s.row}>
               <TextInput
                 style={[s.input, { flex: 1 }]}
                 value={name}
                 placeholder={looking ? 'Finding place name…' : 'e.g. Chittur bus stand'}
                 onChangeText={(t) => { nameTouched.current = true; setName(t); }}
+                onFocus={() => reveal('name')}
               />
               <Pressable style={s.smallBtn} disabled={!coordsOk || looking} onPress={() => lookupName(latN, lngN, false)}>
                 {looking ? <ActivityIndicator color={GREEN} /> : <Text style={s.smallBtnText}>Place{'\n'}name</Text>}
               </Pressable>
             </View>
 
-            <Text style={s.label}>Coordinates</Text>
+            <Text style={s.label} onLayout={(e) => { fieldY.current.coords = e.nativeEvent.layout.y; }}>Coordinates</Text>
             <View style={s.row}>
               <TextInput style={[s.input, { flex: 1 }]} value={lat} placeholder="Latitude" keyboardType="numbers-and-punctuation"
-                onChangeText={(t) => onCoordText('lat', t)} />
+                onChangeText={(t) => onCoordText('lat', t)} onFocus={() => reveal('coords')} />
               <TextInput style={[s.input, { flex: 1 }]} value={lng} placeholder="Longitude" keyboardType="numbers-and-punctuation"
-                onChangeText={(t) => onCoordText('lng', t)} />
+                onChangeText={(t) => onCoordText('lng', t)} onFocus={() => reveal('coords')} />
             </View>
             <View style={[s.row, { justifyContent: 'space-between', marginTop: 6 }]}>
               <Text style={s.hint}>Tip: paste "10.69, 76.72" or a Google Maps link</Text>
               <Pressable onPress={useMyLocation} hitSlop={8}><Text style={s.link}>Use my location</Text></Pressable>
             </View>
 
-            <Text style={s.label}>Ring when this close</Text>
+            <Text style={s.label} onLayout={(e) => { fieldY.current.radius = e.nativeEvent.layout.y; }}>Ring when this close</Text>
             <View style={s.row}>
               <TextInput style={[s.input, { flex: 1, fontSize: 18, fontWeight: '700' }]} keyboardType="decimal-pad"
-                value={rv} onChangeText={(t) => setRv(t.replace(/[^0-9.]/g, ''))} />
+                value={rv} onChangeText={(t) => setRv(t.replace(/[^0-9.]/g, ''))} onFocus={() => reveal('radius')} />
               <View style={s.seg}>
                 {['m', 'km'].map((u) => (
                   <Pressable key={u} onPress={() => setRu(u)} style={[s.segBtn, { paddingHorizontal: 16 }, ru === u && s.segOn]}>
@@ -177,9 +179,7 @@ export default function AlarmEditor({ visible, initial, me, onSave, onDelete, on
               <Pressable style={[s.btn, { flex: 1.4 }]} onPress={save}><Text style={s.btnText}>Save</Text></Pressable>
             </View>
           </ScrollView>
-        </View>
-      </View>
-    </Modal>
+    </Sheet>
   );
 }
 
