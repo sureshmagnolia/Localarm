@@ -149,10 +149,11 @@ function Main() {
       draft: editing ? draft : null,
       fit: fitNext.current,
       padBottom: cardH,
+      topInset: insets.top,
     };
     fitNext.current = null;
     web.current.injectJavaScript(`window.update && window.update(${JSON.stringify(payload)}); true;`);
-  }, [mapReady, me, status, alarms, selection, trip, route, draft, editing, cardH]);
+  }, [mapReady, me, status, alarms, selection, trip, route, draft, editing, cardH, insets.top]);
 
   // ---------- actions ----------
   const openEditor = (a) => {

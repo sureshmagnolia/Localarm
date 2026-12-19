@@ -88,6 +88,10 @@ export const MAP_HTML = `<!DOCTYPE html>
 
   window.update = function(s){
     if (s.padBottom) padBottom = s.padBottom;
+    if (s.topInset != null) {
+      var tops = document.querySelectorAll('.leaflet-top');
+      for (var k = 0; k < tops.length; k++) tops[k].style.marginTop = s.topInset + 'px';
+    }
     if (s.me) {
       var ll = [s.me.lat, s.me.lng];
       if (!meMarker) meMarker = L.marker(ll, {interactive:false, icon: L.divIcon({className:'', html:'<div class="me"></div>', iconSize:[22,22], iconAnchor:[11,11]})}).addTo(map);

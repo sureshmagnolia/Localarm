@@ -1,10 +1,12 @@
 // Bottom sheet for creating / editing one alarm: name, coordinates, distance, mode.
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView,
+  ActivityIndicator, Alert, Modal, Platform, Pressable, ScrollView,
   StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { formatDistance, parseCoords, reverseName, validLat, validLng } from './geo';
+import useKeyboardLift from './ui/useKeyboardLift';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const GREEN = '#0E7C66';
 const PRESETS = [200, 500, 1000, 2000, 5000, 10000];
@@ -21,6 +23,8 @@ export default function AlarmEditor({ visible, initial, me, onSave, onDelete, on
   const [looking, setLooking] = useState(false);
   const nameTouched = useRef(false);
   const lookupFor = useRef('');
+  const { lift, keyboardOpen, onContainerLayout, space } = useKeyboardLift();
+  const insets = useSafeAreaInsets();
 
   const isNew = !initial || !initial.id;
 
@@ -102,10 +106,10 @@ export default function AlarmEditor({ visible, initial, me, onSave, onDelete, on
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onCancel}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.backdrop}>
+    <Modal visible={visible} transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={onCancel}>
+      <View style={s.backdrop} onLayout={onContainerLayout}>
         <Pressable style={{ flex: 1 }} onPress={onCancel} />
-        <View style={s.sheet}>
+        <View style={[s.sheet, { marginBottom: lift, maxHeight: space ? (keyboardOpen ? space - insets.top - 8 : space * 0.82) : '78%', paddingBottom: (keyboardOpen ? 12 : 24) + (keyboardOpen ? 0 : insets.bottom) }]}>
           <View style={s.grab} />
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 12 }}>
             <Text style={s.h}>{isNew ? 'New alarm' : 'Edit alarm'}</Text>
@@ -174,14 +178,14 @@ export default function AlarmEditor({ visible, initial, me, onSave, onDelete, on
             </View>
           </ScrollView>
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }
 
 const s = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.25)' },
-  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingHorizontal: 16, paddingBottom: 24, maxHeight: '78%' },
+  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingHorizontal: 16, paddingBottom: 24 },
   grab: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: '#ccc', marginVertical: 8 },
   h: { fontSize: 20, fontWeight: '800', marginBottom: 4 },
   label: { fontSize: 12, color: '#666', marginTop: 12, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 },
