@@ -58,7 +58,7 @@ jobs:
           fi
           export LOCALARM_KEYSTORE="$RUNNER_TEMP/upload.jks"
           echo "$KEYSTORE_BASE64" | base64 -d > "$LOCALARM_KEYSTORE"
-          (cd android && ./gradlew bundleRelease --no-daemon)
+          (cd android && ./gradlew bundleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a)
           rm -f "$LOCALARM_KEYSTORE"
           mkdir -p play
           cp android/app/build/outputs/bundle/release/app-release.aab play/Localarm-${{ github.run_number }}.aab
