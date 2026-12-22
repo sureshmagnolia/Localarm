@@ -13,6 +13,9 @@ expo-env.d.ts
 .kotlin/
 *.orig.*
 *.jks
+*.keystore
+*.aab
+keystore.properties
 *.p8
 *.p12
 *.key
@@ -39,3 +42,6 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+modules/*/android/build/
+/out
+/out-aab

@@ -1,9 +1,15 @@
-name: Build APK
+name: Build APK & Play AAB
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      require_play_signing:
+        description: "Fail if Play Store signing secrets are not configured"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -25,6 +31,59 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Check Play Store signing configuration
+        id: signing
+        env:
+          HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+          HAS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+          REQUIRE_SIGNING: ${{ inputs.require_play_signing == true }}
+        run: |
+          if [ "$HAS_KEYSTORE" = "true" ] || [ "$HAS_STORE_PASS" = "true" ] || [ "$HAS_ALIAS" = "true" ] || [ "$HAS_KEY_PASS" = "true" ] || [ "$REQUIRE_SIGNING" = "true" ]; then
+            missing=()
+            [ "$HAS_KEYSTORE" = "true" ] || missing+=("ANDROID_KEYSTORE_BASE64")
+            [ "$HAS_STORE_PASS" = "true" ] || missing+=("ANDROID_KEYSTORE_PASSWORD")
+            [ "$HAS_ALIAS" = "true" ] || missing+=("ANDROID_KEY_ALIAS")
+            [ "$HAS_KEY_PASS" = "true" ] || missing+=("ANDROID_KEY_PASSWORD")
+            if [ "${#missing[@]}" -gt 0 ]; then
+              echo "::error::Missing required GitHub Actions secrets: ${missing[*]}"
+              exit 1
+            fi
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Play Store signing secrets are not configured yet; building debug-signed APK only."
+            {
+              echo "### Play Store AAB skipped"
+              echo "Configure \`ANDROID_KEYSTORE_BASE64\`, \`ANDROID_KEYSTORE_PASSWORD\`, \`ANDROID_KEY_ALIAS\`, and \`ANDROID_KEY_PASSWORD\` in repository secrets to generate a release-signed \`.aab\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Decode and validate release keystore
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ks_path="$RUNNER_TEMP/upload-keystore.jks"
+          probe_jar="$RUNNER_TEMP/signing-probe.jar"
+          trap 'rm -f "$probe_jar"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$ks_path"
+          chmod 600 "$ks_path"
+          keytool -list \
+            -keystore "$ks_path" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD \
+            -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          python3 -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1], 'w').writestr('probe.txt', 'ok')" "$probe_jar"
+          jarsigner \
+            -keystore "$ks_path" \
+            -storepass:env ANDROID_KEYSTORE_PASSWORD \
+            -keypass:env ANDROID_KEY_PASSWORD \
+            "$probe_jar" "$ANDROID_KEY_ALIAS" >/dev/null
+
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Install dependencies
@@ -33,21 +92,57 @@ jobs:
       - name: Generate native Android project
         run: npx expo prebuild --platform android --no-install
 
-      - name: Build release APK
+      - name: Build release APK & Play Store AAB
+        if: steps.signing.outputs.enabled == 'true'
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/upload-keystore.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease bundleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+
+      - name: Build APK (debug-signed fallback)
+        if: steps.signing.outputs.enabled != 'true'
         working-directory: android
         run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
 
-      - name: Rename APK
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload-keystore.jks" "$RUNNER_TEMP/signing-probe.jar"
+
+      - name: Verify Play Store AAB signature
+        if: steps.signing.outputs.enabled == 'true'
         run: |
-          mkdir -p out
+          aab="android/app/build/outputs/bundle/release/app-release.aab"
+          test -s "$aab"
+          jarsigner -verify "$aab" | grep -q "jar verified."
+          cert_info="$(keytool -printcert -jarfile "$aab")"
+          if echo "$cert_info" | grep -qE "Not a signed jar file|CN=Android Debug"; then
+            echo "::error::AAB is missing a valid release signing certificate!"
+            exit 1
+          fi
+
+      - name: Stage build outputs
+        run: |
+          mkdir -p out out-aab
           cp android/app/build/outputs/apk/release/app-release.apk out/Localarm-${{ github.run_number }}.apk
+          if [ "${{ steps.signing.outputs.enabled }}" = "true" ]; then
+            cp android/app/build/outputs/bundle/release/app-release.aab out-aab/Localarm-${{ github.run_number }}.aab
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: Localarm-apk
           path: out/*.apk
 
-      - name: Publish to Releases (easy phone download)
+      - uses: actions/upload-artifact@v4
+        if: steps.signing.outputs.enabled == 'true'
+        with:
+          name: Localarm-aab
+          path: out-aab/*.aab
+
+      - name: Publish APK to Releases (easy phone download)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
