@@ -47,6 +47,28 @@ jobs:
           name: Localarm-apk
           path: out/*.apk
 
+      - name: Build signed Play Store bundle
+        env:
+          KEYSTORE_BASE64: ${{ secrets.LOCALARM_KEYSTORE_BASE64 }}
+          LOCALARM_KEYSTORE_PASSWORD: ${{ secrets.LOCALARM_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "No upload key in repository secrets; skipping the Play bundle."
+            exit 0
+          fi
+          export LOCALARM_KEYSTORE="$RUNNER_TEMP/upload.jks"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$LOCALARM_KEYSTORE"
+          (cd android && ./gradlew bundleRelease --no-daemon)
+          rm -f "$LOCALARM_KEYSTORE"
+          mkdir -p play
+          cp android/app/build/outputs/bundle/release/app-release.aab play/Localarm-${{ github.run_number }}.aab
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Localarm-play-bundle
+          path: play/*.aab
+          if-no-files-found: ignore
+
       - name: Publish to Releases (easy phone download)
         uses: softprops/action-gh-release@v2
         with:

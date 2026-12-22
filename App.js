@@ -249,12 +249,18 @@ function Main() {
     }
     let bg = await Location.getBackgroundPermissionsAsync();
     if (bg.status !== 'granted') {
-      await new Promise((res) => Alert.alert(
-        'Location while the screen is off',
-        'Localarm uses your location in the background, even when the app is closed or the screen is off, ' +
-        'only to ring when you get near your alarm places. Your location is not stored or shared, except that ' +
-        '"By road" alarms send it to the free OSRM routing service to get the road distance.\n\nOn the next screen choose "Allow all the time".',
-        [{ text: 'Continue', onPress: res }]));
+      const agreed = await new Promise((res) => Alert.alert(
+        'Location in the background',
+        'Localarm collects location data to ring your arrival alarm when you get near your chosen place, ' +
+        'even when the app is closed or not in use.\n\n' +
+        'For "By road" alarms your location is sent to the OSRM routing service to get the road distance. ' +
+        'It is not used for ads.\n\nIf you agree, choose "Allow all the time" on the next screen.',
+        [
+          { text: 'No thanks', style: 'cancel', onPress: () => res(false) },
+          { text: 'Agree', onPress: () => res(true) },
+        ],
+        { cancelable: false }));
+      if (!agreed) return false;
       bg = await Location.requestBackgroundPermissionsAsync();
       if (bg.status !== 'granted') {
         Alert.alert('Background location off', 'Without "Allow all the time" the alarm may not ring when the screen is off.', [

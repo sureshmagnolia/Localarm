@@ -6,6 +6,7 @@ import { SOUNDS, saveSettings } from './settings';
 import { preview } from './alarm';
 
 const GREEN = '#0E7C66';
+const PRIVACY_URL = 'https://github.com/sureshmagnolia/localarm/blob/main/PRIVACY.md';
 
 function Chips({ options, value, onChange }) {
   return (
@@ -110,6 +111,10 @@ export default function SettingsScreen({ visible, onClose, settings, setSettings
             </Pressable>
           </Section>
         )}
+
+        <Pressable style={[s.btn, s.btnOutline]} onPress={() => Linking.openURL(PRIVACY_URL)}>
+          <Text style={[s.btnText, { color: GREEN }]}>Privacy policy</Text>
+        </Pressable>
 
         <Text style={s.about}>
           Localarm {Constants.expoConfig?.version || ''} · Maps © OpenStreetMap contributors · Routing by OSRM
